@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env*
+build/
+dist/
+releases/
+Data/
+catalog-seed.json
+2025-abu-dhabi-qualifying.json
+sample-drivers.json
+*.sqlite*
+*.log

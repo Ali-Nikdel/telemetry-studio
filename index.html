@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Telemetry Studio</title>
+    <link rel="stylesheet" href="telemetry.css">
+    <link rel="stylesheet" href="desktop.css">
+    <script defer src="analysis.js"></script>
+    <script defer src="english.js"></script>
+    <script defer src="locale.js"></script>
+    <script defer src="desktop.js"></script>
+</head>
+<body>
+    <header class="app-bar">
+        <div class="brand"><img class="brand-mark" src="hotlap-logo.webp" alt="HOTLAP" width="32" height="32"><strong>Telemetry Studio</strong></div>
+        <div class="app-actions">
+            <span id="app-status" role="status"></span>
+            <button type="button" id="sync">به‌روزرسانی فهرست</button>
+            <button type="button" id="language-open" aria-haspopup="dialog" aria-controls="language-dialog">زبان</button>
+        </div>
+    </header>
+    <main class="hlt" aria-label="تحلیل تله‌متری"></main>
+    <dialog class="language-dialog" id="language-dialog" aria-labelledby="language-title" data-language-fixed>
+        <h2 id="language-title"><span lang="fa" dir="rtl">زبان برنامه را انتخاب کن</span><span lang="en" dir="ltr">Choose your language</span></h2>
+        <div class="language-options">
+            <button type="button" lang="fa" dir="rtl" data-language="fa">فارسی</button>
+            <button type="button" lang="en" dir="ltr" data-language="en">English</button>
+        </div>
+        <p id="language-status" role="status" hidden></p>
+    </dialog>
+</body>
+</html>
