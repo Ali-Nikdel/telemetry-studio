@@ -6,21 +6,92 @@
     <title>Telemetry Studio</title>
     <link rel="stylesheet" href="telemetry.css">
     <link rel="stylesheet" href="desktop.css">
+    <link rel="stylesheet" href="live.css">
     <script defer src="analysis.js"></script>
     <script defer src="english.js"></script>
     <script defer src="locale.js"></script>
     <script defer src="desktop.js"></script>
+    <script defer src="live.js"></script>
 </head>
 <body>
     <header class="app-bar">
         <div class="brand"><img class="brand-mark" src="hotlap-logo.webp" alt="HOTLAP" width="32" height="32"><strong>Telemetry Studio</strong></div>
         <div class="app-actions">
+            <button type="button" id="live-tab" data-language-fixed aria-controls="live-view" aria-pressed="false">تایمینگ زنده</button>
             <span id="app-status" role="status"></span>
             <button type="button" id="sync">به‌روزرسانی فهرست</button>
             <button type="button" id="language-open" aria-haspopup="dialog" aria-controls="language-dialog">زبان</button>
         </div>
     </header>
     <main class="hlt" aria-label="تحلیل تله‌متری"></main>
+    <section id="live-view" class="live-view" aria-labelledby="live-title" data-language-fixed hidden>
+        <header class="live-header">
+            <div>
+                <h1 id="live-title">تایمینگ زنده</h1>
+                <p id="live-session"></p>
+            </div>
+            <div class="live-actions">
+                <a id="live-detach" href="live-window" class="live-button"></a>
+                <button type="button" id="live-start"></button>
+                <button type="button" id="live-stop"></button>
+            </div>
+        </header>
+        <div class="live-strip">
+            <strong id="live-state" role="status"></strong>
+            <span id="live-track"></span>
+            <span id="live-clock" dir="ltr"></span>
+            <span id="live-last"></span>
+            <label id="live-delay-control"><span id="live-delay-label"></span>
+                <input id="live-delay" type="number" dir="ltr" min="0" max="120" step="1" value="0">
+            </label>
+            <button type="button" id="live-now"></button>
+        </div>
+        <div class="live-playback">
+            <button type="button" id="live-back"></button>
+            <button type="button" id="live-play"></button>
+            <button type="button" id="live-forward"></button>
+            <input id="live-seek" type="range" dir="ltr" min="0" max="0" value="0">
+            <output id="live-timer" dir="ltr"></output>
+        </div>
+        <div class="live-grid">
+            <section id="live-board" class="live-table-wrap" data-live-panel="tower" aria-labelledby="live-board-title">
+                <header class="live-board-header">
+                    <h2 id="live-board-title"></h2>
+                    <span id="live-board-session"></span>
+                    <button type="button" id="live-fullscreen"></button>
+                </header>
+                <div class="live-table-scroll">
+                    <table id="live-table">
+                        <thead></thead>
+                        <tbody></tbody>
+                    </table>
+                    <p id="live-empty"></p>
+                </div>
+                <p id="live-sector-note" hidden></p>
+            </section>
+            <aside class="live-panels">
+                <section class="live-control" data-live-panel="map">
+                    <header><h2 id="live-map-title"></h2><a href="live-window/map" class="live-button live-panel-link"></a></header>
+                    <canvas id="live-map" width="720" height="420" hidden></canvas>
+                    <p id="live-map-status"></p>
+                </section>
+                <section class="live-control" data-live-panel="compare">
+                    <header><h2 id="live-compare-title"></h2><a href="live-window/compare" class="live-button live-panel-link"></a></header>
+                    <div id="live-drivers"></div>
+                    <div id="live-comparison"></div>
+                </section>
+                <section class="live-control" data-live-panel="weather">
+                    <header><h2 id="live-weather-title"></h2></header>
+                    <dl id="live-weather"></dl>
+                </section>
+                <section class="live-control" data-live-panel="control">
+                    <header><h2 id="live-control-title"></h2><a href="live-window/control" class="live-button live-panel-link"></a></header>
+                    <ul id="live-messages"></ul>
+                </section>
+            </aside>
+        </div>
+        <footer class="live-footer"><a id="live-official" href="https://www.formula1.com/en/timing/f1-live"></a></footer>
+    </section>
     <dialog class="language-dialog" id="language-dialog" aria-labelledby="language-title" data-language-fixed>
         <h2 id="language-title"><span lang="fa" dir="rtl">زبان برنامه را انتخاب کن</span><span lang="en" dir="ltr">Choose your language</span></h2>
         <div class="language-options">

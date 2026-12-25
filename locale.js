@@ -141,6 +141,7 @@ const telemetryLocale = (() => {
             }
         } catch {}
         show();
+        await new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
     }
 
     open.addEventListener('click', show);

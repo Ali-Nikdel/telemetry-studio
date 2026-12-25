@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def package(folder, output, makensis, version):
+def package(folder, output, makensis, version, installer_only=False):
     source = Path(__file__).resolve().parent
     if not (folder / "TelemetryStudio.exe").is_file() or not (folder / "_internal").is_dir():
         raise FileNotFoundError("Build TelemetryStudio.spec before packaging")
@@ -20,17 +20,18 @@ def package(folder, output, makensis, version):
     if notices.is_file():
         shutil.copyfile(notices, folder / notices.name)
     files = sorted(item for item in folder.rglob("*") if item.is_file())
-    release = output / f"TelemetryStudio-{version}-Windows-x64-Portable.zip"
-    partial = release.with_suffix(".zip.tmp")
-    with ZipFile(partial, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
-        for item in files:
-            archive.write(item, "TelemetryStudio/" + item.relative_to(folder).as_posix())
-        archive.writestr("TelemetryStudio/portable.flag", "Telemetry Studio portable mode\n")
-    with ZipFile(partial) as archive:
-        if archive.testzip() is not None:
-            raise ValueError("Portable ZIP failed its CRC verification")
-    partial.replace(release)
-    print(release, flush=True)
+    if not installer_only:
+        release = output / f"TelemetryStudio-{version}-Windows-x64-Portable.zip"
+        partial = release.with_suffix(".zip.tmp")
+        with ZipFile(partial, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
+            for item in files:
+                archive.write(item, "TelemetryStudio/" + item.relative_to(folder).as_posix())
+            archive.writestr("TelemetryStudio/portable.flag", "Telemetry Studio portable mode\n")
+        with ZipFile(partial) as archive:
+            if archive.testzip() is not None:
+                raise ValueError("Portable ZIP failed its CRC verification")
+        partial.replace(release)
+        print(release, flush=True)
 
     uninstall = folder.parent / "uninstall-files.nsh"
     dirs = sorted((item for item in folder.rglob("*") if item.is_dir()),
@@ -51,5 +52,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--makensis", type=Path, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--installer-only", action="store_true")
     args = parser.parse_args()
-    package(args.build.resolve(), args.output.resolve(), args.makensis.resolve(), args.version)
+    package(args.build.resolve(), args.output.resolve(), args.makensis.resolve(), args.version, args.installer_only)

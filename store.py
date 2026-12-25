@@ -80,7 +80,7 @@ def split_session(data):
 
 
 class Sessions:
-    def __init__(self, data_dir, catalog_seed):
+    def __init__(self, data_dir, catalog_seed=None):
         self.data_dir = data_dir
         self.catalog_lock = Lock()
         self.prepare_lock = Lock()
@@ -90,11 +90,13 @@ class Sessions:
         self.online = {}
         self.session_steps = {}
         self.active_data = {}
-        try:
-            self.seed = {key: meta for key, meta in json.loads(catalog_seed.read_bytes()).items()
-                         if meta["year"] >= FIRST_SEASON}
-        except (OSError, ValueError):
-            self.seed = {}
+        self.seed = {}
+        if catalog_seed is not None:
+            try:
+                self.seed = {key: meta for key, meta in json.loads(catalog_seed.read_bytes()).items()
+                             if meta["year"] >= FIRST_SEASON}
+            except (OSError, ValueError):
+                pass
         self.local = {}
         for path in sorted((data_dir / "imports").glob("*.json")):
             try:

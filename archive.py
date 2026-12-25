@@ -6,7 +6,7 @@ from store import FIRST_SEASON
 
 
 CATALOG_INTERVAL = 60 * 60
-RETRY_INTERVAL = 10 * 60
+RETRY_INTERVAL = 30
 SOURCE_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError)
 
 
@@ -17,8 +17,8 @@ class ArchiveSync:
         self.closed = Event()
         self.lock = Lock()
         self.discover_now = False
-        self.phase = "idle"
-        self.detail = ""
+        self.phase = "catalog"
+        self.detail = str(datetime.now(timezone.utc).year)
         self.catalog_due = {}
         self.startup = True
 

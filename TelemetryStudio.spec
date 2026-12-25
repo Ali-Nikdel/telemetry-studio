@@ -8,6 +8,8 @@ resources = [
     "index.html",
     "desktop.css",
     "desktop.js",
+    "live.js",
+    "live.css",
     "english.js",
     "locale.js",
     "hotlap-logo.webp",
@@ -18,8 +20,6 @@ resources = [
     "Vazirmatn.ttf",
     "Vazirmatn-OFL.txt",
 ]
-if (source / "catalog-seed.json").is_file():
-    resources.append("catalog-seed.json")
 a = Analysis(
     [str(source / "main.py")],
     pathex=[str(source)],

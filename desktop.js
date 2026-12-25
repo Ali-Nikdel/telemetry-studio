@@ -4,6 +4,8 @@ const root = document.querySelector('.hlt');
 const statusLine = document.querySelector('#app-status');
 const sync = document.querySelector('#sync');
 let catalogSignature = '';
+let pollTimer;
+let polling = false;
 
 async function request(route, options) {
     const response = await fetch(route, options);
@@ -12,21 +14,22 @@ async function request(route, options) {
 }
 
 async function start() {
-    try {
-        const data = await request('catalog');
-        root.dataset.catalog = JSON.stringify(data.catalog);
-        const script = document.createElement('script');
-        script.src = 'telemetry.js';
-        document.head.append(script);
-        updateCatalog(data);
-        setInterval(poll, 8000);
-    } catch {
+    const initial = await request('catalog').catch(() => null);
+    root.dataset.catalog = JSON.stringify(initial?.catalog || {});
+    const script = document.createElement('script');
+    script.src = 'telemetry.js';
+    script.onload = () => {
+        if (initial) updateCatalog(initial);
+        poll();
+    };
+    script.onerror = () => {
         statusLine.textContent = 'فهرست جلسات باز نشد. برنامه را دوباره باز کنید.';
-    }
+    };
+    document.head.append(script);
 }
 
 function updateCatalog(data) {
-    const signature = JSON.stringify(data.catalog);
+    const signature = JSON.stringify([data.catalog, data.sync.phase]);
     if (signature !== catalogSignature) {
         catalogSignature = signature;
         root.dispatchEvent(new CustomEvent('catalog-update', {detail: data}));
@@ -44,10 +47,19 @@ function updateCatalog(data) {
 }
 
 async function poll() {
+    if (polling) return;
+    polling = true;
+    clearTimeout(pollTimer);
+    let interval = 1500;
     try {
-        updateCatalog(await request('catalog'));
+        const data = await request('catalog');
+        updateCatalog(data);
+        interval = data.sync.phase === 'catalog' ? 500 : 5000;
     } catch {
         statusLine.textContent = 'وضعیت همگام‌سازی در دسترس نیست.';
+    } finally {
+        polling = false;
+        pollTimer = setTimeout(poll, interval);
     }
 }
 
@@ -65,4 +77,6 @@ sync.addEventListener('click', async () => {
 document.addEventListener('contextmenu', event => {
     if (!event.target.closest('input:not([type=range]):not([type=checkbox]), textarea')) event.preventDefault();
 });
-telemetryLocale.initialize().then(start);
+telemetryLocale.initialize().then(() => {
+    if (new URLSearchParams(location.search).get('view') !== 'live') start();
+});

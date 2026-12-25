@@ -672,7 +672,7 @@ document.querySelectorAll('.hlt').forEach(root => {
         remember();
     }
 
-    async function selectSession(params = new URLSearchParams(), workspace = null) {
+    async function selectSession(params = new URLSearchParams(), workspace = null, autoCompare = false) {
         cancelLoad();
         cancelTrack();
         clearError();
@@ -717,6 +717,7 @@ document.querySelectorAll('.hlt').forEach(root => {
                 for (const key of workspace.muted || []) muted.add(key);
             } else {
                 for (const [driver, lap] of address) pushLap(driver, lap);
+                if (autoCompare && !entries.length) chooseFastest(2);
             }
             const zoom = params.get('zoom')?.match(/^(\d{1,3})-(\d{1,3})$/);
             if (zoom) setDomain(Number(zoom[1]), Number(zoom[2]));
@@ -731,12 +732,13 @@ document.querySelectorAll('.hlt').forEach(root => {
             configurePace();
             if (analysis.open) updateTrend();
             dismissLoad(task);
-            if (workspace && entries.length) loadLaps();
+            if ((workspace || autoCompare) && entries.length) loadLaps();
             else selectionChanged();
         } catch (error) {
             if (epoch !== current) return;
             dismissLoad(task);
-            showError(error.code || 'unavailable', 'session', () => selectSession(params, workspace), error.retryAfter);
+            const retry = error.retryAfter || (autoCompare && error.code === 'connection' ? 30 : 0);
+            showError(error.code || 'unavailable', 'session', () => selectSession(params, workspace, autoCompare), retry);
         }
     }
 
@@ -1818,14 +1820,17 @@ document.querySelectorAll('.hlt').forEach(root => {
     });
     $('[data-export=csv]').addEventListener('click', exportCsv);
     $('[data-export=png]').addEventListener('click', exportImage);
-    top.addEventListener('change', () => {
-        const count = top.value === 'all' && active ? Object.keys(active.drivers).length : Number(top.value);
-        top.value = '';
-        if (!count || !active) return;
+    function chooseFastest(count) {
         const primary = Object.keys(active.drivers).flatMap(driver => lapChoices(selectedSession, driver).slice(0, 1)
             .map(lap => ({session: selectedSession, driver, lap: lap.number, time: lap.time})));
         entries = [...primary.sort((a, b) => a.time - b.time).slice(0, count),
             ...entries.filter(entry => entry.session !== selectedSession)].slice(0, 48);
+    }
+    top.addEventListener('change', () => {
+        const count = top.value === 'all' && active ? Object.keys(active.drivers).length : Number(top.value);
+        top.value = '';
+        if (!count || !active) return;
+        chooseFastest(count);
         renderPickers();
         if (analysis.open) updateTrend();
         selectionChanged();
@@ -1865,13 +1870,29 @@ document.querySelectorAll('.hlt').forEach(root => {
         fillSessions();
     }));
     season.addEventListener('change', fillSessions);
+    let startupPending = !initialSession;
+    function openLatest() {
+        if (!startupPending || selectedSession || root.hidden || !session.dataset.firstMatch) return;
+        if (root.dataset.syncPhase !== 'idle') return;
+        startupPending = false;
+        selectedSession = catalog[requestedSession] && !catalog[requestedSession].legacy
+            ? requestedSession : session.dataset.firstMatch;
+        const meta = catalog[selectedSession];
+        seasonOptions(meta.year);
+        if (selectedSession === requestedSession) setSessionType(kind(meta.session));
+        fillSessions();
+        selectSession(query, null, true);
+    }
     root.addEventListener('catalog-update', event => {
         Object.assign(catalog, event.detail.catalog);
-        seasonOptions(season.value);
+        root.dataset.syncPhase = event.detail.sync.phase;
+        seasonOptions(season.disabled ? query.get('season') : season.value);
         fillSessions();
+        openLatest();
     });
+    new MutationObserver(openLatest).observe(root, {attributes: true, attributeFilter: ['hidden']});
     const resize = new ResizeObserver(() => { draw(); if (analysis.open) updateTrend(); if (pace.open) renderPace(); });
     resize.observe(root);
     document.addEventListener('telemetry-language-change', draw);
-    if (initialSession) selectSession(query);
+    if (initialSession) selectSession(query, null, true);
 });
