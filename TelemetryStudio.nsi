@@ -1,5 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
+Var UpgradePid
 !include "x64.nsh"
 !include "WinVer.nsh"
 
@@ -31,6 +33,19 @@ VIAddVersionKey "LegalCopyright" "Telemetry Studio"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+    ${GetParameters} $0
+    ${GetOptions} $0 "/UPDATE=" $UpgradePid
+    ${If} $UpgradePid != ""
+        IntOp $1 $UpgradePid + 0
+        System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p.r2'
+        ${If} $2 != 0
+            System::Call 'kernel32::WaitForSingleObject(p r2, i 30000) i.r3'
+            System::Call 'kernel32::CloseHandle(p r2)'
+            ${If} $3 != 0
+                Abort
+            ${EndIf}
+        ${EndIf}
+    ${EndIf}
     ${IfNot} ${IsNativeAMD64}
         MessageBox MB_ICONSTOP "Telemetry Studio requires Windows on an x64 processor."
         Abort
@@ -80,6 +95,9 @@ Section "Telemetry Studio"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+    ${If} $UpgradePid != ""
+        Exec '"$INSTDIR\TelemetryStudio.exe"'
+    ${EndIf}
 SectionEnd
 
 Section "Uninstall"

@@ -1,6 +1,7 @@
 'use strict';
 
 const telemetryEnglish = new Map([
+    ['بررسی نسخهٔ جدید', 'Check for updates'],
     ['زبان', 'Language'], ['به‌روزرسانی فهرست', 'Refresh sessions'], ['تحلیل تله‌متری', 'Telemetry analysis'],
     ['فهرست جلسات باز نشد. برنامه را دوباره باز کنید.', 'Could not open the session list. Restart the application.'],
     ['در انتظار به‌روزرسانی فهرست', 'Waiting to refresh sessions'],

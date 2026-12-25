@@ -117,10 +117,10 @@ class Sessions:
         if year < FIRST_SEASON:
             raise ValueError("Unsupported season")
         catalog = discover(year)
-        if not catalog:
-            raise ValueError("No completed sessions in season")
+
         with self.catalog_lock:
             cached = self.online_catalog()
+            cached = {k: v for k, v in cached.items() if v["year"] != year}
             cached.update(catalog)
             atomic_write(self.data_dir / "catalog.json", json.dumps(cached).encode())
         return year
@@ -158,10 +158,52 @@ class Sessions:
                     raise InterruptedError("Download canceled")
 
     def workspaces(self):
+        path = self.data_dir / "comparisons.json"
         try:
-            return json.loads((self.data_dir / "comparisons.json").read_bytes())
-        except (OSError, ValueError):
+            raw = path.read_bytes()
+        except FileNotFoundError:
             return {}
+        try:
+            return self.parse_workspaces(raw)
+        except (ValueError, RecursionError):
+            # Never replace a damaged library unless a known-good backup exists.
+            saved = self.parse_workspaces(path.with_suffix(".bak").read_bytes())
+            atomic_write(path.with_suffix(".damaged"), raw)
+            return saved
+
+    @staticmethod
+    def parse_workspaces(raw):
+        items = json.loads(raw)
+        if not isinstance(items, dict) or any(
+            not isinstance(item, dict) or not isinstance(item.get("state"), dict)
+            or not isinstance(item.get("name"), str) for item in items.values()
+        ):
+            raise ValueError("Invalid comparison library")
+        return items
+
+    def write_workspaces(self, saved):
+        raw = json.dumps(saved, ensure_ascii=False).encode()
+        atomic_write(self.data_dir / "comparisons.json", raw)
+        atomic_write(self.data_dir / "comparisons.bak", raw)
+
+    def pins(self, numbers=None):
+        path = self.data_dir / "live-pins.json"
+        with self.user_lock:
+            if numbers is None:
+                try:
+                    numbers = json.loads(path.read_bytes())
+                except (OSError, ValueError):
+                    return []
+                write = False
+            else:
+                write = True
+            if not isinstance(numbers, list) or len(numbers) > 100 or any(
+                not isinstance(item, str) or not re.fullmatch(r"[0-9]{1,3}", item) for item in numbers
+            ):
+                raise ValueError("Invalid driver numbers")
+            if write:
+                atomic_write(path, json.dumps(numbers).encode())
+            return numbers
 
     def language(self):
         try:
@@ -184,14 +226,14 @@ class Sessions:
             saved = self.workspaces()
             key = uuid4().hex
             saved[key] = {"name": name, "state": state}
-            atomic_write(self.data_dir / "comparisons.json", json.dumps(saved, ensure_ascii=False).encode())
+            self.write_workspaces(saved)
         return key
 
     def remove_workspace(self, key):
         with self.user_lock:
             saved = self.workspaces()
             del saved[key]
-            atomic_write(self.data_dir / "comparisons.json", json.dumps(saved, ensure_ascii=False).encode())
+            self.write_workspaces(saved)
 
     @contextmanager
     def claim(self, key):

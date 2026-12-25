@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent
 FILES = (
     ".gitignore", "README.md", "README.fa.md", "DATA-SOURCES.md", "RELEASE.md",
     "requirements.txt", "requirements-build.txt", "main.py", "openf1.py",
+    "updater.py", "test_regression.py", "LICENSE", "screenshots/drivers.png", "screenshots/lap-comparison.png",
     "archive.py", "store.py", "live.py", "live.js", "live.css", "test_live.py", "analysis.js", "desktop.js",
     "desktop.css", "english.js", "index.html", "locale.js",
     "telemetry.js", "telemetry.css", "hotlap-logo.webp", "telemetry.ico",

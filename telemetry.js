@@ -257,6 +257,7 @@ document.querySelectorAll('.hlt').forEach(root => {
     let flagEpoch = 0;
     let active = null;
     let entries = [];
+    let plotted = [];
     let comparisons = [];
     let series = new Map();
     let base = 0;
@@ -336,7 +337,10 @@ document.querySelectorAll('.hlt').forEach(root => {
     }
 
     async function fromJson(url, options) {
-        const response = await fetch(url, options);
+        const response = await fetch(url, options).catch(error => {
+            if (error.name === 'AbortError') throw error;
+            throw Object.assign(new Error('Connection lost'), {code: 'connection'});
+        });
         if (!response.ok) {
             const payload = await response.json().catch(() => ({}));
             const error = new Error('Data unavailable');
@@ -439,7 +443,8 @@ document.querySelectorAll('.hlt').forEach(root => {
     function renderPickers() {
         picked.replaceChildren(...entries.map((entry, index) => {
             const card = create('div', '', 'hlt-pick');
-            card.style.setProperty('--lap-color', traceColor(index));
+            const slot = plotted.findIndex(item => entryKey(item) === entryKey(entry));
+            card.style.setProperty('--lap-color', slot >= 0 ? traceColor(slot) : plotted.length ? '#8996a2' : traceColor(index));
             if (entry.session !== selectedSession) card.append(create('p', sessionLabel(entry.session), 'hlt-pick-session'));
             const driver = create('div', '', 'hlt-pick-value');
             const lap = create('div', '', 'hlt-pick-value');
@@ -480,16 +485,16 @@ document.querySelectorAll('.hlt').forEach(root => {
 
     function buildSeries() {
         const fastest = comparisons.reduce((best, lap, i) =>
-            isVisible(entries[i]) && (!isVisible(entries[best]) || lap.samples[300][0] < comparisons[best].samples[300][0]) ? i : best, 0);
-        const requested = reference ? entries.findIndex(entry => reference === entryKey(entry) || reference === lapKey(entry)) : -1;
+            isVisible(plotted[i]) && (!isVisible(plotted[best]) || lap.samples[300][0] < comparisons[best].samples[300][0]) ? i : best, 0);
+        const requested = reference ? plotted.findIndex(entry => reference === entryKey(entry) || reference === lapKey(entry)) : -1;
         base = requested >= 0 ? requested : fastest;
         reference = requested >= 0 ? reference : '';
-        options(baseline, [['', 'سریع‌ترین دورِ نمایان'], ...entries.map(entry => [entryKey(entry), entryLabel(entry)])],
-                requested >= 0 ? entryKey(entries[requested]) : '');
+        options(baseline, [['', 'سریع‌ترین دورِ نمایان'], ...plotted.map(entry => [entryKey(entry), entryLabel(entry)])],
+                requested >= 0 ? entryKey(plotted[requested]) : '');
         updateLayouts();
         series = new Map(telemetryChannels.map(([key, , , col]) => [key, comparisons.map((lap, slot) =>
             lap.samples.map((sample, i) => key === 'delta'
-                ? layoutAllows(entries[base].session, entries[slot].session)
+                ? layoutAllows(plotted[base].session, plotted[slot].session)
                     ? sample[0] - comparisons[base].samples[i][0] : null
                 : sample[col] ?? null))]));
         renderSectors();
@@ -603,12 +608,9 @@ document.querySelectorAll('.hlt').forEach(root => {
             if (epoch !== current) return;
             if (!selected.some(Boolean)) throw errors.find(error => error.code === 'live-restricted') ||
                 errors.find(error => error.code === 'rate-limit') || errors[0];
-            if (failures.length) {
-                entries = entries.filter((_, index) => selected[index]);
-                if (analysis.open) updateTrend();
-            }
+            plotted = chosen.filter((_, index) => selected[index]);
             renderPickers();
-            if (entries.every(entry => muted.has(entryKey(entry)))) muted.delete(entryKey(entries[0]));
+            if (plotted.every(entry => muted.has(entryKey(entry)))) muted.delete(entryKey(plotted[0]));
             comparisons = selected.filter(Boolean);
             buildSeries();
             const wing = channels.get('wing');
@@ -618,13 +620,15 @@ document.querySelectorAll('.hlt').forEach(root => {
                 ? 'دورهای دریافت‌شده نمایش داده شدند. دریافت این دورها ممکن نشد: ' + failures.join('، ')
                 : comparisons.length + ' دور آماده · ' + confirmed + ' راننده در جلسه';
             dashboard.hidden = false;
+            const transient = errors.find(error => error.retryAfter || error.code === 'connection');
+            if (transient) showError(transient.code, 'laps', loadLaps, transient.retryAfter || 30);
             loadTrack(current, task);
             syncPanels();
             draw();
         } catch (error) {
             if (epoch !== current) return;
             dashboard.hidden = true;
-            showError(error?.code || 'unavailable', 'laps', loadLaps, error?.retryAfter);
+            showError(error?.code || 'unavailable', 'laps', loadLaps, error?.retryAfter || (error?.code === 'connection' ? 30 : 0));
         } finally {
             if (epoch === current) {
                 dismissLoad(task);
@@ -636,8 +640,8 @@ document.querySelectorAll('.hlt').forEach(root => {
     async function loadTrack(current, task) {
         mapPending = true;
         mapTask = task;
-        const representatives = new Map([[entries[base].session, entries[base]]]);
-        for (const entry of entries) if (!representatives.has(entry.session)) representatives.set(entry.session, entry);
+        const representatives = new Map([[plotted[base].session, plotted[base]]]);
+        for (const entry of plotted) if (!representatives.has(entry.session)) representatives.set(entry.session, entry);
         await Promise.all([...representatives].map(async ([id, entry]) => {
             if (tracks.get(id)?.corners.length) return;
             try {
@@ -681,6 +685,7 @@ document.querySelectorAll('.hlt').forEach(root => {
         stopPlayback();
         active = null;
         entries = [];
+        plotted = [];
         comparisons = [];
         muted.clear();
         renderPickers();
@@ -746,11 +751,11 @@ document.querySelectorAll('.hlt').forEach(root => {
         const fastest = [0, 1, 2].map(index => Math.min(...comparisons.map(lap => lap.sectors[index]).filter(Number.isFinite)));
         $('[data-sectors]').replaceChildren(...comparisons.map((lap, i) => {
             const row = create('tr');
-            const label = create('th', entryLabel(entries[i]));
+            const label = create('th', entryLabel(plotted[i]));
             label.scope = 'row';
             label.style.color = traceColor(i);
             const tyre = create('td');
-            tyre.append(tyreChip(lapInfo(entries[i])?.compound));
+            tyre.append(tyreChip(lapInfo(plotted[i])?.compound));
             row.append(label, tyre, create('td', lapTime(lap.samples[300][0])));
             lap.sectors.forEach((time, index) => {
                 const cell = create('td', Number.isFinite(time) ? time.toFixed(3) : '—', time === fastest[index] ? 'hlt-best' : '');
@@ -758,12 +763,12 @@ document.querySelectorAll('.hlt').forEach(root => {
                 row.append(cell);
             });
             const delta = lap.samples[300][0] - comparisons[base].samples[300][0];
-            row.append(create('td', layoutAllows(entries[base].session, entries[i].session) ? signed(delta) : '—',
+            row.append(create('td', layoutAllows(plotted[base].session, plotted[i].session) ? signed(delta) : '—',
                 i === base ? 'hlt-best' : ''));
-            row.hidden = !isVisible(entries[i]);
+            row.hidden = !isVisible(plotted[i]);
             return row;
         }));
-        $('[data-reference]').textContent = 'دور مرجع: ' + entryLabel(entries[base]);
+        $('[data-reference]').textContent = 'دور مرجع: ' + entryLabel(plotted[base]);
     }
 
     const signed = value => (value > 0 ? '+' : '') + value.toFixed(3);
@@ -771,8 +776,8 @@ document.querySelectorAll('.hlt').forEach(root => {
 
     function updateLayouts() {
         layoutBySession.clear();
-        const referenceSession = entries[base].session;
-        const others = [...new Set(entries.map(entry => entry.session))].filter(id => id !== referenceSession);
+        const referenceSession = plotted[base].session;
+        const others = [...new Set(plotted.map(entry => entry.session))].filter(id => id !== referenceSession);
         for (const id of others) layoutBySession.set(id, telemetryAnalysis.layoutDifference(tracks.get(referenceSession), tracks.get(id)));
         const layout = $('[data-layout]');
         layout.hidden = !others.length;
@@ -786,7 +791,7 @@ document.querySelectorAll('.hlt').forEach(root => {
     }
 
     function renderLegend() {
-        $('[data-legend]').replaceChildren(...entries.map((entry, i) => {
+        $('[data-legend]').replaceChildren(...plotted.map((entry, i) => {
             const button = create('button', entryLabel(entry), 'hlt-legend-button');
             button.type = 'button';
             button.style.setProperty('--trace', traceColor(i));
@@ -794,7 +799,7 @@ document.querySelectorAll('.hlt').forEach(root => {
             button.addEventListener('click', () => {
                 const key = entryKey(entry);
                 if (muted.has(key)) muted.delete(key);
-                else if (entries.filter(isVisible).length > 1) muted.add(key);
+                else if (plotted.filter(isVisible).length > 1) muted.add(key);
                 else return;
                 buildSeries();
                 draw();
@@ -824,13 +829,13 @@ document.querySelectorAll('.hlt').forEach(root => {
     }
 
     function renderCorners() {
-        const refSession = entries[base].session;
+        const refSession = plotted[base].session;
         const ranges = telemetryAnalysis.cornerRanges(tracks.get(refSession)?.corners || []);
         $('[data-corner-buttons]').replaceChildren(...ranges.map(cornerButton));
         const panel = $('[data-corner-panel]');
         panel.hidden = !ranges.length;
         if (!ranges.length) return;
-        const visible = entries.map((entry, index) => ({entry, index})).filter(item => isVisible(item.entry));
+        const visible = plotted.map((entry, index) => ({entry, index})).filter(item => isVisible(item.entry));
         const header = create('tr');
         header.append(create('th', 'پیچ'), ...visible.map(({entry}) => create('th', entryLabel(entry))));
         $('[data-corner-head]').replaceChildren(header);
@@ -873,7 +878,7 @@ document.querySelectorAll('.hlt').forEach(root => {
         if (w < 90 || h < 40) return;
         const [lo, hi] = domain;
         const lines = series.get(key);
-        const visible = lines.flatMap((line, i) => isVisible(entries[i]) ? line.slice(lo, hi + 1).filter(Number.isFinite) : []);
+        const visible = lines.flatMap((line, i) => isVisible(plotted[i]) ? line.slice(lo, hi + 1).filter(Number.isFinite) : []);
         if (!visible.length) {
             values.replaceChildren(create('p', 'مقدار قابل نمایش در این بازه در دسترس نیست.', 'hlt-readout-empty'));
             return;
@@ -905,7 +910,7 @@ document.querySelectorAll('.hlt').forEach(root => {
             ctx.fillText(tickLabel(tick), xx, h - 9);
         }
         lines.forEach((line, i) => {
-            if (!isVisible(entries[i])) return;
+            if (!isVisible(plotted[i])) return;
             ctx.strokeStyle = traceColor(i); ctx.lineWidth = i === base && key === 'delta' ? 1.6 : 2.2; ctx.setLineDash(patterns[i % patterns.length]);
             ctx.beginPath();
             let previous = null;
@@ -931,11 +936,11 @@ document.querySelectorAll('.hlt').forEach(root => {
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(marker, top); ctx.lineTo(marker, bottom); ctx.stroke();
         values.replaceChildren(...lines.flatMap((line, i) => {
-            if (!isVisible(entries[i])) return [];
+            if (!isVisible(plotted[i])) return [];
             const reading = line[position];
             const label = !Number.isFinite(reading) ? '—' : key === 'brake' ? (reading ? 'روشن' : 'خاموش') :
                 reading.toFixed(key === 'delta' ? 3 : key === 'speed' ? 1 : 0);
-            const entry = entries[i];
+            const entry = plotted[i];
             const item = create('div', '', 'hlt-reading');
             item.style.setProperty('--trace', traceColor(i));
             const name = create('bdi', entryLabel(entry), 'hlt-reading-name');
@@ -950,7 +955,7 @@ document.querySelectorAll('.hlt').forEach(root => {
 
     function drawMap() {
         const {context: ctx, w, h} = surface(map);
-        const refSession = entries[base].session;
+        const refSession = plotted[base].session;
         const track = tracks.get(refSession);
         const points = track?.points;
         mapPoints = [];
@@ -967,7 +972,7 @@ document.querySelectorAll('.hlt').forEach(root => {
         const begin = Math.max(0, domain[0]), end = Math.min(300, domain[1]);
         for (let i = 1; i < mapPoints.length; i++) {
             const before = Math.max(0, i - 3), after = Math.min(300, i + 3);
-            const times = comparisons.map((lap, index) => isVisible(entries[index]) && layoutAllows(refSession, entries[index].session)
+            const times = comparisons.map((lap, index) => isVisible(plotted[index]) && layoutAllows(refSession, plotted[index].session)
                 ? lap.samples[after][0] - lap.samples[before][0] : Infinity);
             const winner = times.indexOf(Math.min(...times));
             ctx.strokeStyle = i < begin || i > end ? '#334258' : traceColor(winner);
@@ -1279,9 +1284,9 @@ document.querySelectorAll('.hlt').forEach(root => {
         const rows = [['driver', 'lap', 'compound', 'reference_driver', 'reference_lap', 'progress_percent',
             'elapsed_s', 'delta_s', 'speed_kph', 'throttle_percent', 'brake', 'gear', 'rpm', 'rear_wing_code',
             'lap_time_s', 'sector_1_s', 'sector_2_s', 'sector_3_s', 'session_id', 'reference_session_id']];
-        const referenceLap = entries[base];
+        const referenceLap = plotted[base];
         comparisons.forEach((lap, i) => {
-            const entry = entries[i];
+            const entry = plotted[i];
             const compound = Object.hasOwn(tyreNames, lapInfo(entry).compound) ? lapInfo(entry).compound : '';
             lap.samples.forEach(([elapsed, speed, throttle, brake, gear, rpm, wing], index) => {
                 rows.push([entry.driver, entry.lap, compound, referenceLap.driver, referenceLap.lap,
@@ -1298,7 +1303,12 @@ document.querySelectorAll('.hlt').forEach(root => {
         if (mapPoints.length) images.push(['نقشهٔ پیست', map]);
         const canvas = create('canvas');
         const width = 1240;
-        const legendRows = Math.ceil(entries.length / 4);
+        const visible = plotted.map((entry, slot) => ({entry, slot})).filter(({entry}) => isVisible(entry));
+        const exportLabel = entry => {
+            const meta = catalog[entry.session] || manifests.get(entry.session);
+            return lapKey(entry) + ' · ' + meta.year + ' R' + meta.round + ' ' + meta.session;
+        };
+        const legendRows = Math.ceil(visible.length / 4);
         canvas.width = width;
         canvas.height = 131 + legendRows * 42 + images.length * 309;
         const ctx = canvas.getContext('2d');
@@ -1309,13 +1319,13 @@ document.querySelectorAll('.hlt').forEach(root => {
         ctx.fillText('Telemetry Studio', 32, 47);
         ctx.font = '18px system-ui';
         ctx.fillText(active.year + ' · ' + active.event + ' · ' + active.session, 32, 79, width - 64);
-        ctx.fillText('Reference: ' + lapKey(entries[base]) + '   |   ' +
+        ctx.fillText('Reference: ' + exportLabel(plotted[base]) + '   |   ' +
             tickLabel(axisValue(domain[0])) + ' – ' + tickLabel(axisValue(domain[1])), 32, 108);
-        entries.forEach((entry, index) => {
+        visible.forEach(({entry, slot}, index) => {
             const x = 32 + index % 4 * 298;
             const y = 144 + Math.floor(index / 4) * 42;
-            ctx.fillStyle = traceColor(index);
-            ctx.fillText(lapKey(entry) + '   ' + lapTime(comparisons[index].samples[300][0]), x, y);
+            ctx.fillStyle = traceColor(slot);
+            ctx.fillText(exportLabel(entry) + '   ' + lapTime(comparisons[slot].samples[300][0]), x, y, 282);
         });
         images.forEach(([label, chart], index) => {
             const y = 131 + legendRows * 42 + index * 309;
@@ -1419,7 +1429,7 @@ document.querySelectorAll('.hlt').forEach(root => {
     const names = {Qualifying:'تعیین خط', Race:'مسابقه', Sprint:'اسپرینت', 'Sprint Qualifying':'تعیین خط اسپرینت',
         'Sprint Shootout':'تعیین خط اسپرینت', 'Practice 1':'تمرین اول', 'Practice 2':'تمرین دوم', 'Practice 3':'تمرین سوم'};
     function sessionLabel(id) {
-        const item = catalog[id];
+        const item = catalog[id] || manifests.get(id);
         return item ? [item.year, item.event, names[item.session] || item.session].join(' · ') : id;
     }
     function sameCircuit(a, b) {
@@ -1884,6 +1894,9 @@ document.querySelectorAll('.hlt').forEach(root => {
         selectSession(query, null, true);
     }
     root.addEventListener('catalog-update', event => {
+        for (const key of Object.keys(catalog)) {
+            if (!Object.hasOwn(event.detail.catalog, key)) delete catalog[key];
+        }
         Object.assign(catalog, event.detail.catalog);
         root.dataset.syncPhase = event.detail.sync.phase;
         seasonOptions(season.disabled ? query.get('season') : season.value);

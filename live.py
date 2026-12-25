@@ -7,7 +7,7 @@ import math
 import time
 import zlib
 from collections import deque
-from datetime import datetime
+from openf1 import timestamp
 from http.cookiejar import CookieJar
 from threading import Event, Lock, Thread
 from urllib.error import HTTPError
@@ -22,7 +22,7 @@ TOPICS = ["Heartbeat", "SessionInfo", "SessionStatus", "TrackStatus", "DriverLis
           "TimingData", "TimingAppData", "LapCount", "ExtrapolatedClock",
           "RaceControlMessages", "WeatherData", "Position.z", "CarData.z"]
 SEPARATOR = "\x1e"
-MAX_DELAY = 120
+MAX_DELAY = 1800
 COMPRESSED = {"Position.z": ("Position", "Entries"), "CarData.z": ("Entries", "Cars")}
 
 
@@ -112,7 +112,7 @@ def source_time(stamp):
     if not isinstance(stamp, str):
         return None
     try:
-        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        return timestamp(stamp)
     except (ValueError, OverflowError, OSError):
         return None
 
@@ -212,6 +212,7 @@ class LiveTiming:
         self.cancel.set()
         self.status = "idle"
         self.state = {}
+        self.paused_frame = None
         self.history = deque(maxlen=MAX_DELAY + 5)
         self.last = None
         self.source = None
@@ -233,8 +234,15 @@ class LiveTiming:
             self.status = "idle"
             self.state.clear()
             self.history.clear()
+            self.paused_frame = None
             self.stamps.clear()
             self.last = self.source = self.received = self.session = None
+
+    def mark_received(self, source):
+        self.received = time.monotonic()
+        if source is not None and (self.source is None or source >= self.source):
+            self.source = source
+            self.last = time.time()
 
     def receive(self, cancel, changes, stamp=None, snapshot=False):
         source = source_time(stamp)
@@ -247,6 +255,7 @@ class LiveTiming:
             if session and session != self.session and (source is None or source >= self.stamps.get("SessionInfo", 0)):
                 self.state.clear()
                 self.history.clear()
+                self.paused_frame = None
                 self.stamps.clear()
                 self.last = self.source = self.received = None
                 self.session = session
@@ -260,6 +269,7 @@ class LiveTiming:
                                if number not in prior or sample["at"] >= prior[number]["at"]}
                     if current:
                         self.state[topic] = {**prior, **current}
+                        self.mark_received(source)
                     continue
                 if topic not in TOPICS or not isinstance(value, dict):
                     continue
@@ -269,10 +279,7 @@ class LiveTiming:
                     self.stamps[topic] = source
                 self.state[topic] = merge(self.state.get(topic), value)
                 if topic != "Heartbeat":
-                    self.received = time.monotonic()
-                    if source is not None:
-                        self.source = max(self.source or source, source)
-                        self.last = time.time()
+                    self.mark_received(source)
             self.status = "connected"
 
     def sample(self, now):
@@ -292,9 +299,13 @@ class LiveTiming:
             status = self.status
             if cursor is None:
                 frame = next((entry for entry in reversed(self.history) if entry[0] <= now - delay), None)
+            elif self.paused_frame and self.paused_frame[0] == cursor:
+                frame = self.paused_frame[1]
             else:
                 frame = next((entry for entry in reversed(self.history) if entry[1] <= cursor),
                              self.history[0] if self.history else None)
+                if frame:
+                    self.paused_frame = (cursor, frame)
             if status == "connected":
                 if not self.history:
                     status = "waiting"
@@ -309,7 +320,9 @@ class LiveTiming:
                 else:
                     status = "live"
             available = min(MAX_DELAY, max(0, now - self.history[0][0])) if self.history else 0
-            return {"status": status, "last": self.last, "source": self.source, "at": frame[1] if frame else None,
+            return {"age": max(0, now - self.received) if self.received else None,
+                    "latency": self.last - self.source if self.last and self.source else None,
+                    "status": status, "last": self.last, "source": self.source, "at": frame[1] if frame else None,
                     "available": int(available),
                     "data": frame[2] if frame else {}}
 

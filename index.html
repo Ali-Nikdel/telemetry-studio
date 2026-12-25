@@ -20,6 +20,7 @@
             <button type="button" id="live-tab" data-language-fixed aria-controls="live-view" aria-pressed="false">تایمینگ زنده</button>
             <span id="app-status" role="status"></span>
             <button type="button" id="sync">به‌روزرسانی فهرست</button>
+            <button type="button" id="updates">بررسی نسخهٔ جدید</button>
             <button type="button" id="language-open" aria-haspopup="dialog" aria-controls="language-dialog">زبان</button>
         </div>
     </header>
@@ -31,6 +32,9 @@
                 <p id="live-session"></p>
             </div>
             <div class="live-actions">
+                <button id="live-alerts" aria-pressed="false"></button>
+                <a href="layout-save" id="layout-save" class="live-button"></a>
+                <a href="layout-restore" id="layout-restore" class="live-button"></a>
                 <a id="live-detach" href="live-window" class="live-button"></a>
                 <button type="button" id="live-start"></button>
                 <button type="button" id="live-stop"></button>
@@ -41,11 +45,14 @@
             <span id="live-track"></span>
             <span id="live-clock" dir="ltr"></span>
             <span id="live-last"></span>
+            <span id="live-quality"></span>
+            <span id="live-latency"></span>
             <label id="live-delay-control"><span id="live-delay-label"></span>
-                <input id="live-delay" type="number" dir="ltr" min="0" max="120" step="1" value="0">
+                <input id="live-delay" type="number" dir="ltr" min="0" max="1800" step="1" value="0">
             </label>
             <button type="button" id="live-now"></button>
         </div>
+        <div id="live-notice" role="status" hidden></div>
         <div class="live-playback">
             <button type="button" id="live-back"></button>
             <button type="button" id="live-play"></button>

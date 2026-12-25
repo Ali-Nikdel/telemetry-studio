@@ -104,7 +104,10 @@ def read_response(stream, cancel):
 
 
 def timestamp(value):
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    # Python 3.10 only accepts three or six fractional digits.
+    value = re.sub(r"\.(\d+)", lambda match: "." + match[1][:6].ljust(6, "0"), value, count=1)
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def discover(year):
@@ -249,17 +252,29 @@ def session_index(key, meta, *, progress=None, cancel=None):
 def track_conditions(session, laps, cancel=None):
     rows = fetch("race_control", session_key=session, cancel=cancel)
     changes = []
+    sectors = set()
+    track = None
+    safety = False
     for row in sorted(rows, key=lambda item: item.get("date") or ""):
         if not row.get("date"):
             continue
         flag, scope = row.get("flag"), row.get("scope")
         message = (row.get("message") or "").upper()
         if row.get("category") == "SafetyCar":
-            state = "green" if message.endswith("ENDED") else "restricted"
+            safety = not message.endswith("ENDED")
         elif scope == "Track" and flag in {"GREEN", "YELLOW", "DOUBLE YELLOW", "RED", "CHEQUERED"}:
-            state = "green" if flag == "GREEN" else "restricted"
+            track = "green" if flag == "GREEN" else "restricted"
+            if flag == "GREEN":
+                sectors.clear()
+        elif scope == "Sector" and flag in {"YELLOW", "DOUBLE YELLOW", "RED", "GREEN", "CLEAR"}:
+            sector = str(row.get("sector"))
+            if flag in {"GREEN", "CLEAR"}:
+                sectors.discard(sector)
+            else:
+                sectors.add(sector)
         else:
             continue
+        state = "restricted" if safety or sectors else track or "unknown"
         changes.append((timestamp(row["date"]), state))
     times = [item[0] for item in changes]
     result = {}

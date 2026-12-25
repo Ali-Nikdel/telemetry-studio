@@ -11,6 +11,67 @@
     const delay = element('live-delay');
     const pinned = new Set();
     const compared = new Set();
+    let pinRevision = 0;
+    let saveQueue = Promise.resolve();
+    function applyPins(values) {
+        pinRevision++;
+        pinned.clear();
+        values.forEach(number => pinned.add(number));
+        render();
+    }
+    function savePins() {
+        pinRevision++;
+        const pins = [...pinned];
+        bus.postMessage({pins});
+        saveQueue = saveQueue.then(async () => {
+            const response = await fetch('live-pins', {method: 'POST', body: JSON.stringify({pins})});
+            if (!response.ok) throw Error();
+        }).catch(() => notice(tr('ذخیرهٔ سنجاق‌ها انجام نشد', 'Could not save pins')));
+    }
+    let sound, previous, noticeTimer;
+    function notice(text) {
+        const box = element('live-notice');
+        box.hidden = false;
+        box.textContent = text;
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => { box.hidden = true; }, 6000);
+    }
+    document.addEventListener('layout-result', event => notice(event.detail));
+    function tone(frequency, count) {
+        for (let i = 0; i < count; i++) {
+            const start = sound.currentTime + i * 0.22;
+            const oscillator = sound.createOscillator();
+            const volume = sound.createGain();
+            oscillator.frequency.value = frequency;
+            volume.gain.setValueAtTime(0, start);
+            volume.gain.linearRampToValueAtTime(0.12, start + 0.01);
+            volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
+            oscillator.connect(volume).connect(sound.destination);
+            oscillator.start(start);
+            oscillator.stop(start + 0.18);
+        }
+    }
+    function monitor(data, at) {
+        if (!sound || !data.key || !at || playback.cursor !== null) return;
+        let best = Infinity, code;
+        for (const row of data.rows || []) {
+            const m = /^(?:(\d+):)?(\d{1,2}\.\d+)$/.exec(row.best || '');
+            if (!m) continue;
+            const seconds = Number(m[1] || 0) * 60 + Number(m[2]);
+            if (seconds < best) { best = seconds; code = row.code || row.number; }
+        }
+        const flag = String(data.track || '');
+        const old = previous;
+        previous = {flag, best, key: data.key, at};
+        if (!old || old.key !== data.key || at <= old.at || at - old.at > 5) return;
+        if (old.flag !== flag && ['4', '5', '6'].includes(flag)) {
+            tone(flag === '5' ? 400 : 650, flag === '5' ? 3 : 2);
+            notice(tr(...trackStates[flag]));
+        } else if (best < old.best && Number.isFinite(old.best)) {
+            tone(1050, 1);
+            notice(tr('سریع‌ترین دور', 'Fastest lap') + ' · ' + code);
+        }
+    }
     const bus = new BroadcastChannel('telemetry-live');
     let playback = {delay: 0, cursor: null};
     let geometry = {};
@@ -58,6 +119,7 @@
         Math.max(0, Math.min(available(), Math.round(Date.now() / 1000 - playback.cursor)));
 
     function syncPlayback(next, broadcast = true) {
+        previous = undefined;
         playback = next;
         if (broadcast) bus.postMessage({playback});
         renderPlayback();
@@ -83,10 +145,13 @@
         element('live-play').textContent = paused ? tr('ادامه', 'Play') : tr('مکث', 'Pause');
         element('live-play').setAttribute('aria-pressed', String(paused));
         element('live-now').disabled = !offset && !paused;
+        const expired = paused && Date.now() / 1000 - playback.cursor > maxDelay;
         const digits = seconds => String(seconds).padStart(2, '0');
         const clock = current.at ? new Intl.DateTimeFormat('en-GB',
             {hour: '2-digit', minute: '2-digit', second: '2-digit'}).format(new Date(current.at * 1000)) : '—';
-        element('live-timer').textContent = clock + '  ·  −' + digits(Math.floor(offset / 60)) + ':' + digits(offset % 60);
+        element('live-timer').textContent = clock + '  ·  ' + (expired
+            ? tr('ادامه از ابتدای بافر', 'Resume from buffer start')
+            : '−' + digits(Math.floor(offset / 60)) + ':' + digits(offset % 60));
     }
 
     function show(open) {
@@ -106,6 +171,9 @@
     function localize() {
         tab.textContent = active ? tr('مقایسهٔ دورها', 'Compare laps') : tr('تایمینگ زنده', 'Live Timing');
         const labels = {
+            'layout-save': ['ذخیرهٔ چیدمان', 'Save layout'],
+            'layout-restore': ['بازیابی چیدمان', 'Restore layout'],
+            'live-alerts': sound ? ['هشدار صوتی روشن', 'Sound on'] : ['هشدار صوتی خاموش', 'Sound off'],
             'live-title': ['تایمینگ زنده', 'Live Timing'], 'live-detach': ['پنجرهٔ جدا', 'Open separate window'],
             'live-start': ['اتصال', 'Connect'], 'live-stop': ['قطع اتصال', 'Disconnect'],
             'live-delay-label': ['تأخیر (ثانیه)', 'Delay (seconds)'], 'live-now': ['بازگشت به زنده', 'Go live'],
@@ -370,6 +438,16 @@
         element('live-last').textContent = last ? tr('آخرین دریافت ', 'Last received ')
             + new Intl.DateTimeFormat(tr('fa-IR', 'en-GB'), {hour: '2-digit', minute: '2-digit', second: '2-digit'})
                 .format(new Date(last * 1000)) : '';
+        const age = current.age;
+        const quality = !Number.isFinite(age) || !['live', 'buffering', 'stale'].includes(status)
+            ? '' : age < 5 ? 'good' : age < 15 ? 'slow' : 'poor';
+        element('live-quality').dataset.quality = quality;
+        element('live-quality').textContent = quality ? tr(...{
+            good: ['دریافت منظم', 'Fresh'], slow: ['دریافت کند', 'Delayed'], poor: ['دادهٔ قدیمی', 'Stale'],
+        }[quality]) + ' · ' + Math.floor(age) + 's' : '';
+        element('live-latency').textContent = tr('تأخیر منبع ', 'Feed lag ') +
+            (quality && Number.isFinite(current.latency) && current.latency >= 0
+                ? current.latency.toFixed(2) + 's' : '—');
         element('live-start').disabled = busy || !['idle', 'auth', 'refused', 'error'].includes(status);
         element('live-stop').disabled = busy || status === 'idle';
         renderPlayback();
@@ -405,6 +483,7 @@
             const response = await fetch('live-state?' + params);
             if (!response.ok) throw new Error('Live state unavailable');
             current = await response.json();
+            if (current.status === 'live') monitor(current.data, current.at);
         } catch {
             current = {...current, status: 'error'};
         } finally {
@@ -468,6 +547,7 @@
     });
     bus.addEventListener('message', ({data}) => {
         if (data.request && active) bus.postMessage({playback, drivers: [...compared]});
+        if (data.pins) applyPins(data.pins);
         if (data.playback) syncPlayback(data.playback, false);
         if (data.drivers) {
             compared.clear();
@@ -480,10 +560,29 @@
         if (!driver) return;
         if (pinned.has(driver)) pinned.delete(driver);
         else pinned.add(driver);
+        savePins();
         render();
     });
+    element('live-alerts').onclick = async () => {
+        previous = undefined;
+        if (sound) {
+            sound.close();
+            sound = null;
+        } else {
+            sound = new AudioContext();
+            await sound.resume();
+            tone(800, 1);
+        }
+        element('live-alerts').setAttribute('aria-pressed', String(Boolean(sound)));
+        localize();
+    };
+    fetch('live-pins').then(response => response.json()).then(values => {
+        if (!pinRevision && Array.isArray(values)) applyPins(values);
+    }).catch(() => {});
     document.addEventListener('telemetry-language-change', localize);
     if (detached) {
+        element('layout-save').hidden = element('layout-restore').hidden = true;
+        element('updates').hidden = element('live-alerts').hidden = true;
         tab.hidden = element('live-detach').hidden = true;
         if (singlePanel) {
             panel.classList.add('live-single-panel');

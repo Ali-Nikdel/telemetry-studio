@@ -11,7 +11,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 from urllib.error import HTTPError
 
-from PySide6.QtCore import QSettings, QStandardPaths, QUrl, Qt
+from PySide6.QtCore import QTimer, QSettings, QStandardPaths, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -21,10 +21,11 @@ from archive import ArchiveSync
 from live import LiveTiming, MAX_DELAY
 from openf1 import InvalidAccessToken, LiveAccessRestricted, NoSessionData, set_access_token
 from store import Sessions
+from updater import Updates
 
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "1.5.3"
+VERSION = "1.7.0"
 ICON = APP_DIR / "telemetry.ico"
 STATIC = {
     "": (APP_DIR / "index.html", "text/html; charset=utf-8"),
@@ -82,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(200, {**sessions.catalog(), "sync": archive.state() if archive else {}})
             elif route == "comparisons":
                 self.json_reply(200, sessions.workspaces())
+            elif route == "live-pins":
+                self.json_reply(200, sessions.pins())
             elif route == "language":
                 self.json_reply(200, {"language": sessions.language()})
             elif route == "live-state":
@@ -126,8 +129,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(502, {"error": "connection"})
         except (FileNotFoundError, KeyError, NoSessionData):
             self.json_reply(404, {"error": "unavailable"})
-        except ConnectionError:
-            pass
         except (OSError, ValueError, TypeError, AttributeError, OverflowError):
             self.json_reply(502, {"error": "connection"})
 
@@ -146,12 +147,15 @@ class Handler(BaseHTTPRequestHandler):
                 action()
                 self.json_reply(202, {})
                 return
-            if route in {"save-comparison", "remove-comparison", "openf1-token", "cancel", "language"}:
+            if route in {"live-pins", "save-comparison", "remove-comparison", "openf1-token", "cancel", "language"}:
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length <= 128 * 1024:
                     raise ValueError("Invalid settings size")
                 data = json.loads(self.rfile.read(length))
                 sessions = self.server.sessions
+                if route == "live-pins":
+                    self.json_reply(200, sessions.pins(data["pins"]))
+                    return
                 if route == "language":
                     sessions.set_language(data["language"])
                     self.json_reply(200, {})
@@ -188,9 +192,14 @@ class TelemetryPage(QWebEnginePage):
             super().__init__(profile, parent)
         self.origin = origin
         self.open_live_window = None
+        self.action = None
 
     def acceptNavigationRequest(self, url, kind, is_main_frame):
         live_route = url.toString().removeprefix(self.origin)
+        if live_route in {"updates", "layout-save", "layout-restore"}:
+            if is_main_frame and self.action:
+                QTimer.singleShot(0, lambda: self.action(live_route))
+            return False
         if live_route in {"live-window", "live-window/map", "live-window/compare", "live-window/control"}:
             if is_main_frame and self.open_live_window:
                 self.open_live_window(live_route.partition("/")[2])
@@ -334,6 +343,47 @@ def main():
             live_window.raise_()
             live_window.activateWindow()
 
+        updates = Updates(window, server.sessions, VERSION)
+        layout = QSettings(str(data_dir / "layout.ini"), QSettings.Format.IniFormat)
+
+        def action(route):
+            if route == "updates":
+                updates.check(True)
+                return
+            english = server.sessions.language() == "en"
+            if route == "layout-save":
+                layout.clear()
+                layout.setValue("main", window.saveGeometry())
+                for panel, child in live_windows.items():
+                    if child.isVisible():
+                        layout.setValue("panels/" + (panel or "board"), child.saveGeometry())
+                layout.sync()
+                ok = layout.status() == QSettings.Status.NoError
+                message = ("Layout saved" if english else "چیدمان ذخیره شد") if ok else (
+                    "Could not save layout" if english else "ذخیرهٔ چیدمان انجام نشد")
+            elif layout.contains("main"):
+                window.restoreGeometry(layout.value("main"))
+                for panel in ("", "map", "compare", "control"):
+                    key = "panels/" + (panel or "board")
+                    if layout.contains(key):
+                        open_live_window(panel)
+                        live_windows[panel].restoreGeometry(layout.value(key))
+                    elif panel in live_windows:
+                        live_windows[panel].close()
+                message = "Layout restored" if english else "چیدمان بازیابی شد"
+            else:
+                message = "Save a layout first" if english else "ابتدا چیدمان را ذخیره کنید"
+            page.runJavaScript("document.dispatchEvent(new CustomEvent('layout-result',{detail:" +
+                               json.dumps(message) + "}))")
+
+        def startup_check():
+            if server.sessions.language():
+                updates.check()
+            else:
+                QTimer.singleShot(2000, startup_check)
+
+        QTimer.singleShot(3000, startup_check)
+        page.action = action
         page.open_live_window = open_live_window
         window.setCentralWidget(view)
         bind_chart_zoom(window, page)

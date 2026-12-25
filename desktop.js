@@ -63,6 +63,7 @@ async function poll() {
     }
 }
 
+document.getElementById('updates').onclick = () => { location.href = 'updates'; };
 sync.addEventListener('click', async () => {
     sync.disabled = true;
     try {
